@@ -4,6 +4,8 @@ All notable changes to the Pite game engine are documented here.
 
 ## Unreleased
 
+- **Fixed Physics Input Edge Reuse**:
+    - Fixed `pressed` and `released` input queries being repeated across every fixed physics step in a long visual frame. Edges now reach `_physics_process` once, on the first fixed step, while `held` remains true on every step; direct keys, named actions, modifier chords, and the existing `_process` frame semantics remain unchanged.
 - **Documentation Site Move**:
     - The documentation site now publishes to `https://piteengine.github.io/docs` from the dedicated [`piteengine/docs`](https://github.com/piteengine/docs) repository, and the old `/pite` URL redirects there. Documentation sources remain in `docs/` in this repository.
 - **Viewport Edit Modes (`Q` / `W` / `E` / `S`)**:

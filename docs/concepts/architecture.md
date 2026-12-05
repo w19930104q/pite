@@ -115,7 +115,7 @@ Physics runs on a fixed time accumulator at 60 Hz (`dt = 1/60`):
 For each visual frame:
 
 - The delta time `delta` (clamped to at most 0.1s to prevent spiral-of-death during pauses) passes to `_process(delta)` in attached Python scripts.
-- Input edge states (`pressed` and `released`) clear at the end of the frame.
+- Input edge states (`pressed` and `released`) are visible once in `_process`; when a visual frame contains multiple fixed physics steps, they reach only the first `_physics_process` call, while held state remains available on every physics step.
 
 ### Direct Property Synchronization
 

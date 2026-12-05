@@ -35,6 +35,7 @@ impl GameSession {
             .unwrap_or_else(|p| p.into_inner())
             .is_empty();
 
+        pite_script::input_begin_physics_phase();
         while self.physics_accumulator >= FIXED_STEP {
             let mut scripted_ids = Vec::new();
             if has_physics_scripts {
@@ -57,6 +58,7 @@ impl GameSession {
 
             if !has_physics_bodies {
                 self.physics_accumulator -= FIXED_STEP;
+                pite_script::input_end_physics_step();
                 continue;
             }
 
@@ -167,7 +169,9 @@ impl GameSession {
             }
 
             self.physics_accumulator -= FIXED_STEP;
+            pite_script::input_end_physics_step();
         }
+        pite_script::input_begin_process_phase();
 
         // `_process` loop: iterates only slots that actually define
         // `_process` (via the probe cached in `InstanceSlot`). Base `Timer`

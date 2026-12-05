@@ -146,7 +146,7 @@ if pite.pressed.space:
     self.position.x += 10.0
 ```
 
-- `pite.held.<key>` is true while down (continuous movement); `pite.pressed.<key>` fires on the single frame it goes down (single steps); `pite.released.<key>` on the frame it comes up. `mouse()` returns a `Vec2` with `.x` and `.y` (and tuple unpacking `x, y = pite.mouse()`).
+- `pite.held.<key>` is true while down (continuous movement); `pite.pressed.<key>` and `pite.released.<key>` are delivered once per visual frame in `_process`, and once to the first fixed physics step in `_physics_process`. `mouse()` returns a `Vec2` with `.x` and `.y` (and tuple unpacking `x, y = pite.mouse()`).
 - Key attributes: `space`, `enter`, `escape`, `tab`, `backspace`, `shift`, `ctrl`, `alt`, `left`, `right`, `up`, `down`, `mouse_left`, `mouse_right`, `mouse_middle`, `a`–`z`, `num0`–`num9`.
 - `pite.screen_to_world((screen_x, screen_y)) -> (world_x, world_y)` transforms screen pixel coordinates to world coordinates using the current camera view (used e.g. for button hit-testing).
 - String-based input calls (e.g., `pite.held("Space")`) are deprecated and raise `TypeError`. Input is pumped on the main thread and visible inside `_process` and `_physics_process`.

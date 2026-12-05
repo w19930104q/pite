@@ -158,6 +158,96 @@ fn keypress_moves_node_through_real_input() {
 }
 
 #[test]
+fn physics_edges_reach_only_first_fixed_step_after_frame_rate_drop() {
+    const JUMPER: &str = "import pite\n\nclass Walker(pite.Node2D):\n    def _physics_process(self, delta):\n        if pite.held.space:\n            self.position.x += 1.0\n        if pite.pressed.space:\n            self.position.x += 10.0\n        if pite.released.space:\n            self.position.y += 10.0\n";
+
+    let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    use pite_script::{input_begin_frame, input_set_key};
+
+    let (dir, _) = make_project("physics-edge", "Walker", JUMPER);
+    let scene = dir.join("scenes").join("main.ptscn");
+    let mut session = GameSession::open(&scene, true).unwrap();
+
+    input_begin_frame();
+    input_set_key("Space", true);
+    session.update(0.016);
+    assert!(walker_x(&session).abs() < 1e-6);
+
+    // The long frame runs six fixed steps. Held movement runs all six, but
+    // the press edge from the 16 ms frame survives only into the first one.
+    session.update(0.1);
+    assert!(
+        (walker_x(&session) - 16.0).abs() < 1e-6,
+        "one held jump press must trigger one edge across six physics steps"
+    );
+
+    input_begin_frame();
+    input_set_key("Space", false);
+    session.update(0.1);
+    assert!(
+        (walker_x(&session) - 16.0).abs() < 1e-6,
+        "release ends held movement immediately"
+    );
+    let y = session
+        .host
+        .with_tree(|t| match t.get(&NodeId::from("mover".to_string())) {
+            Some(n) => match n.props.get("position") {
+                Some(PropValue::Vec2(_, y)) => *y,
+                _ => f64::NAN,
+            },
+            None => f64::NAN,
+        });
+    assert!(
+        (y - 10.0).abs() < 1e-6,
+        "release edge must be delivered once"
+    );
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn physics_action_edges_reach_only_first_fixed_step() {
+    const JUMPER: &str = "import pite\n\nclass Walker(pite.Node2D):\n    def _physics_process(self, delta):\n        if pite.action.held(\"jump\"):\n            self.position.x += 1.0\n        if pite.action.pressed(\"jump\"):\n            self.position.x += 10.0\n        if pite.action.released(\"jump\"):\n            self.position.y += 10.0\n";
+
+    let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    use pite_script::{input_begin_frame, input_set_actions, input_set_key};
+
+    let (dir, _) = make_project("physics-action-edge", "Walker", JUMPER);
+    let scene = dir.join("scenes").join("main.ptscn");
+    let mut session = GameSession::open(&scene, true).unwrap();
+    input_set_actions(HashMap::from([(
+        "jump".to_string(),
+        vec![vec!["Space".to_string()]],
+    )]));
+
+    input_begin_frame();
+    input_set_key("Space", true);
+    session.update(0.1);
+    assert!(
+        (walker_x(&session) - 16.0).abs() < 1e-6,
+        "action press is one edge plus six held fixed steps"
+    );
+
+    input_begin_frame();
+    input_set_key("Space", false);
+    session.update(0.1);
+    assert!((walker_x(&session) - 16.0).abs() < 1e-6);
+    let y = session
+        .host
+        .with_tree(|t| match t.get(&NodeId::from("mover".to_string())) {
+            Some(n) => match n.props.get("position") {
+                Some(PropValue::Vec2(_, y)) => *y,
+                _ => f64::NAN,
+            },
+            None => f64::NAN,
+        });
+    assert!((y - 10.0).abs() < 1e-6);
+
+    input_set_actions(HashMap::new());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
 fn frame_delivers_production_order_edges_exactly_once() {
     const STEPPER: &str = "import pite\n\nclass Walker(pite.Node2D):\n    def _process(self, delta):\n        if pite.pressed.space:\n            self.position.x += 10.0\n";
 

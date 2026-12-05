@@ -8,6 +8,8 @@ Pite provides both direct key/mouse polling (`pite.held`, `pite.pressed`, `pite.
 
 Input is pumped on the main thread and is visible inside both `_process` and `_physics_process`.
 
+Edge inputs use the phase where they are queried. In `_process`, `pressed` and `released` remain true for the whole visual frame. In `_physics_process`, they are delivered only to the first fixed physics step covered by that visual frame; later fixed steps still see `held`, so continuous movement stays synchronized with physics.
+
 ---
 
 ## Direct Key & Mouse Polling
@@ -21,9 +23,9 @@ if pite.released.mouse_left:
     self.release_drag()
 ```
 
-- **`pite.held.<key>`**: `True` on every frame the key or button is held down (continuous movement).
-- **`pite.pressed.<key>`**: `True` only on the single frame the key or button transitions from up to down.
-- **`pite.released.<key>`**: `True` only on the single frame the key or button transitions from down to up.
+- **`pite.held.<key>`**: `True` on every frame or fixed physics step while the key or button is held down.
+- **`pite.pressed.<key>`**: `True` once for the visual frame in `_process`, and once for the first fixed physics step in `_physics_process`.
+- **`pite.released.<key>`**: `True` once for the visual frame in `_process`, and once for the first fixed physics step in `_physics_process`.
 - **`pite.mouse() -> Vec2`**: Returns the cursor position in screen pixels as a `Vec2` (supports `.x`, `.y`, and tuple unpacking `x, y = pite.mouse()`).
 - **`pite.screen_to_world((screen_x, screen_y)) -> tuple[float, float]`**: Transforms screen pixel coordinates to world coordinates using the active camera view.
 
@@ -74,8 +76,8 @@ if pite.action.pressed("jump"):
 ```
 
 - **`pite.action.held(name: str) -> bool`**: `True` while any binding for `name` is held.
-- **`pite.action.pressed(name: str) -> bool`**: `True` on the frame any binding for `name` is pressed.
-- **`pite.action.released(name: str) -> bool`**: `True` on the frame any binding for `name` is released.
+- **`pite.action.pressed(name: str) -> bool`**: Follows the same once-per-frame and once-per-first-physics-step rule as direct key edges.
+- **`pite.action.released(name: str) -> bool`**: Follows the same once-per-frame and once-per-first-physics-step rule as direct key edges.
 - **`pite.action.axis(negative: str, positive: str) -> float`**: Returns `-1.0`, `0.0`, or `1.0`.
 - **`pite.action.vector(left: str, right: str, up: str, down: str) -> Vec2`**: Returns a 2D directional vector normalized to length `1.0` on diagonals.
 

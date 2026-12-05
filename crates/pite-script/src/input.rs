@@ -5,6 +5,7 @@ use std::sync::{LazyLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
 static INPUT: LazyLock<RwLock<InputState>> = LazyLock::new(|| RwLock::new(InputState::default()));
 static ACTION_MAP: LazyLock<RwLock<ActionMapState>> =
     LazyLock::new(|| RwLock::new(ActionMapState::default()));
+static INPUT_PHASE: LazyLock<RwLock<InputPhase>> = LazyLock::new(|| RwLock::new(InputPhase::Frame));
 
 #[derive(Debug, Default)]
 struct ActionMapState {
@@ -29,15 +30,27 @@ fn write_or_recover<'a, T>(lock: &'a RwLock<T>) -> RwLockWriteGuard<'a, T> {
 #[derive(Debug, Default)]
 pub struct InputState {
     held: HashSet<String>,
-    pressed: HashSet<String>,
-    released: HashSet<String>,
+    frame_pressed: HashSet<String>,
+    frame_released: HashSet<String>,
+    physics_pressed: HashSet<String>,
+    physics_released: HashSet<String>,
     mouse: (f64, f64),
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum InputPhase {
+    #[default]
+    Frame,
+    Physics,
 }
 
 pub fn input_begin_frame() {
     let mut state = write_or_recover(&INPUT);
-    state.pressed.clear();
-    state.released.clear();
+    state.frame_pressed.clear();
+    state.frame_released.clear();
+    state.physics_pressed.clear();
+    state.physics_released.clear();
+    *write_or_recover(&INPUT_PHASE) = InputPhase::Frame;
 }
 
 /// Drop all key state (held + edges). The editor calls this on play/stop
@@ -45,8 +58,11 @@ pub fn input_begin_frame() {
 pub fn input_clear() {
     let mut state = write_or_recover(&INPUT);
     state.held.clear();
-    state.pressed.clear();
-    state.released.clear();
+    state.frame_pressed.clear();
+    state.frame_released.clear();
+    state.physics_pressed.clear();
+    state.physics_released.clear();
+    *write_or_recover(&INPUT_PHASE) = InputPhase::Frame;
 }
 
 /// Release every held key and record release edges. The editor uses this when
@@ -55,17 +71,42 @@ pub fn input_clear() {
 pub fn input_release_all() {
     let mut state = write_or_recover(&INPUT);
     for key in std::mem::take(&mut state.held) {
-        state.released.insert(key);
+        state.frame_released.insert(key.clone());
+        state.physics_released.insert(key);
     }
 }
 
 pub fn input_set_key(name: &str, held: bool) {
     let mut state = write_or_recover(&INPUT);
     if held && state.held.insert(name.to_string()) {
-        state.pressed.insert(name.to_string());
+        state.frame_pressed.insert(name.to_string());
+        state.physics_pressed.insert(name.to_string());
     } else if !held && state.held.remove(name) {
-        state.released.insert(name.to_string());
+        state.frame_released.insert(name.to_string());
+        state.physics_released.insert(name.to_string());
     }
+}
+
+/// Make the edges collected since the last rendered frame available to the
+/// fixed-step physics phase.
+pub fn input_begin_physics_phase() {
+    let mut state = write_or_recover(&INPUT);
+    state.physics_pressed = state.frame_pressed.clone();
+    state.physics_released = state.frame_released.clone();
+    *write_or_recover(&INPUT_PHASE) = InputPhase::Physics;
+}
+
+/// Consume physics edges after one fixed step. Later fixed steps in the same
+/// rendered frame still see level state, but do not see this edge again.
+pub fn input_end_physics_step() {
+    let mut state = write_or_recover(&INPUT);
+    state.physics_pressed.clear();
+    state.physics_released.clear();
+}
+
+/// Restore frame-phase edges for variable-rate `_process` callbacks.
+pub fn input_begin_process_phase() {
+    *write_or_recover(&INPUT_PHASE) = InputPhase::Frame;
 }
 
 pub fn input_set_mouse(x: f64, y: f64) {
@@ -77,11 +118,21 @@ pub fn input_held(key: &str) -> bool {
 }
 
 pub fn input_pressed(key: &str) -> bool {
-    read_or_recover(&INPUT).pressed.contains(key)
+    let state = read_or_recover(&INPUT);
+    let phase = *read_or_recover(&INPUT_PHASE);
+    match phase {
+        InputPhase::Frame => state.frame_pressed.contains(key),
+        InputPhase::Physics => state.physics_pressed.contains(key),
+    }
 }
 
 pub fn input_released(key: &str) -> bool {
-    read_or_recover(&INPUT).released.contains(key)
+    let state = read_or_recover(&INPUT);
+    let phase = *read_or_recover(&INPUT_PHASE);
+    match phase {
+        InputPhase::Frame => state.frame_released.contains(key),
+        InputPhase::Physics => state.physics_released.contains(key),
+    }
 }
 
 pub fn input_mouse() -> (f64, f64) {
@@ -108,6 +159,13 @@ fn chords_held(chords: &[Vec<String>], input: &InputState) -> bool {
         .any(|chord| !chord.is_empty() && chord.iter().all(|k| input.held.contains(k)))
 }
 
+fn active_edges(input: &InputState) -> (&HashSet<String>, &HashSet<String>) {
+    match *read_or_recover(&INPUT_PHASE) {
+        InputPhase::Frame => (&input.frame_pressed, &input.frame_released),
+        InputPhase::Physics => (&input.physics_pressed, &input.physics_released),
+    }
+}
+
 fn resolve_chords<F: FnOnce(&[Vec<String>], &InputState) -> bool>(name: &str, eval: F) -> bool {
     {
         let map = read_or_recover(&ACTION_MAP);
@@ -128,10 +186,11 @@ pub fn action_held(name: &str) -> bool {
 /// Return `true` on the frame any binding chord for `name` becomes fully held.
 pub fn action_pressed(name: &str) -> bool {
     resolve_chords(name, |chords, input| {
+        let (pressed, _) = active_edges(input);
         chords.iter().any(|chord| {
             !chord.is_empty()
                 && chord.iter().all(|k| input.held.contains(k))
-                && chord.iter().any(|k| input.pressed.contains(k))
+                && chord.iter().any(|k| pressed.contains(k))
         })
     })
 }
@@ -139,12 +198,13 @@ pub fn action_pressed(name: &str) -> bool {
 /// Return `true` on the frame a held binding chord for `name` releases any of its keys.
 pub fn action_released(name: &str) -> bool {
     resolve_chords(name, |chords, input| {
+        let (_, released) = active_edges(input);
         chords.iter().any(|chord| {
             !chord.is_empty()
-                && chord.iter().any(|k| input.released.contains(k))
+                && chord.iter().any(|k| released.contains(k))
                 && chord
                     .iter()
-                    .all(|k| input.held.contains(k) || input.released.contains(k))
+                    .all(|k| input.held.contains(k) || released.contains(k))
         })
     })
 }
@@ -310,6 +370,36 @@ mod tests {
     }
 
     #[test]
+    fn physics_edges_last_one_fixed_step() {
+        let _guard = crate::host::HOST_SERIAL.lock().unwrap();
+        input_clear();
+        input_set_key("T-PhysicsEdge", true);
+
+        input_begin_physics_phase();
+        assert!(input_held("T-PhysicsEdge"));
+        assert!(input_pressed("T-PhysicsEdge"));
+
+        input_end_physics_step();
+        assert!(input_held("T-PhysicsEdge"));
+        assert!(!input_pressed("T-PhysicsEdge"));
+
+        input_begin_process_phase();
+        assert!(input_pressed("T-PhysicsEdge"));
+
+        input_begin_frame();
+        input_set_key("T-PhysicsEdge", false);
+        input_begin_physics_phase();
+        assert!(input_released("T-PhysicsEdge"));
+
+        input_end_physics_step();
+        assert!(!input_released("T-PhysicsEdge"));
+
+        input_begin_process_phase();
+        assert!(input_released("T-PhysicsEdge"));
+        input_clear();
+    }
+
+    #[test]
     fn screen_to_world_inverts_runtime_projection() {
         set_camera_view((100.0, 200.0), 2.0, (800, 600));
         // Screen center = world camera pos.
@@ -375,6 +465,47 @@ mod tests {
         let expected = 1.0 / 2.0_f64.sqrt();
         assert!((vx - expected).abs() < 1e-6);
         assert!((vy + expected).abs() < 1e-6);
+
+        input_clear();
+        input_set_actions(HashMap::new());
+    }
+
+    #[test]
+    fn action_physics_edges_last_one_fixed_step() {
+        let _guard = crate::host::HOST_SERIAL.lock().unwrap();
+        input_clear();
+
+        let mut map = HashMap::new();
+        map.insert("jump".to_string(), vec![vec!["T-Space".to_string()]]);
+        map.insert(
+            "save".to_string(),
+            vec![vec!["T-Control".to_string(), "T-S".to_string()]],
+        );
+        input_set_actions(map);
+
+        input_set_key("T-Space", true);
+        input_begin_physics_phase();
+        assert!(action_pressed("jump"));
+        input_end_physics_step();
+        assert!(action_held("jump"));
+        assert!(!action_pressed("jump"));
+
+        input_begin_frame();
+        input_set_key("T-Control", true);
+        input_begin_frame();
+        input_set_key("T-S", true);
+        input_begin_physics_phase();
+        assert!(action_pressed("save"));
+        input_end_physics_step();
+        assert!(action_held("save"));
+        assert!(!action_pressed("save"));
+
+        input_begin_frame();
+        input_set_key("T-S", false);
+        input_begin_physics_phase();
+        assert!(action_released("save"));
+        input_end_physics_step();
+        assert!(!action_released("save"));
 
         input_clear();
         input_set_actions(HashMap::new());
